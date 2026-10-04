@@ -1,7 +1,7 @@
 use anyhow::Result;
 use itertools::Itertools;
 use sqlx::{
-    Connection, Executor, MySqlConnection, MySqlPool,
+    AssertSqlSafe, Connection, Executor, MySqlConnection, MySqlPool,
     migrate::{MigrationSource, Migrator},
 };
 use std::{path::Path, thread};
@@ -42,9 +42,11 @@ impl TestMySql {
                 let mut conn = MySqlConnection::connect(&create_db_url)
                     .await
                     .unwrap_or_else(|_| panic!("Error while connecting to {create_db_url}"));
-                conn.execute(format!(r#"CREATE DATABASE `{dbname_cloned}`"#).as_str())
-                    .await
-                    .unwrap();
+                conn.execute(AssertSqlSafe(format!(
+                    r#"CREATE DATABASE `{dbname_cloned}`"#
+                )))
+                .await
+                .unwrap();
 
                 // now connect to test database for migration
                 let mut conn = MySqlConnection::connect(&url)
@@ -94,7 +96,7 @@ impl TestMySql {
                 headers,
                 record.iter().map(|v| format!("'{v}'")).join(",")
             );
-            tx.execute(sql.as_str()).await?;
+            tx.execute(AssertSqlSafe(sql)).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -112,7 +114,7 @@ impl Drop for TestMySql {
                 let mut conn = MySqlConnection::connect(&database_url)
                     .await
                     .unwrap_or_else(|_| panic!("Error while connecting to {database_url}"));
-                conn.execute(format!(r#"DROP DATABASE `{dbname}`"#).as_str())
+                conn.execute(AssertSqlSafe(format!(r#"DROP DATABASE `{dbname}`"#)))
                     .await
                     .expect("Error while querying the drop database");
             });

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use itertools::Itertools;
 use sqlx::{
-    Connection, Executor, PgConnection, PgPool,
+    AssertSqlSafe, Connection, Executor, PgConnection, PgPool,
     migrate::{MigrationSource, Migrator},
 };
 use std::{
@@ -148,9 +148,11 @@ impl TestPg {
                 let mut conn = PgConnection::connect(&database_url)
                     .await
                     .unwrap_or_else(|_| panic!("Error while connecting to {database_url}"));
-                conn.execute(format!(r#"CREATE DATABASE "{dbname_cloned}""#).as_str())
-                    .await
-                    .unwrap();
+                conn.execute(AssertSqlSafe(format!(
+                    r#"CREATE DATABASE "{dbname_cloned}""#
+                )))
+                .await
+                .unwrap();
 
                 // now connect to test database for migration
                 let mut conn = PgConnection::connect(&url)
@@ -159,9 +161,11 @@ impl TestPg {
 
                 // create extensions before running migrations
                 for ext in &extensions_cloned {
-                    conn.execute(format!(r#"CREATE EXTENSION IF NOT EXISTS "{ext}""#).as_str())
-                        .await
-                        .unwrap_or_else(|_| panic!("Error while creating extension {ext}"));
+                    conn.execute(AssertSqlSafe(format!(
+                        r#"CREATE EXTENSION IF NOT EXISTS "{ext}""#
+                    )))
+                    .await
+                    .unwrap_or_else(|_| panic!("Error while creating extension {ext}"));
                 }
 
                 let m = Migrator::new(migrations).await.unwrap();
@@ -204,7 +208,7 @@ impl TestPg {
             fields.join(","),
             path.display()
         );
-        conn.execute(sql.as_str()).await?;
+        conn.execute(AssertSqlSafe(sql)).await?;
         // copy csv
 
         Ok(())
@@ -222,7 +226,7 @@ impl TestPg {
                 headers,
                 record.iter().map(|v| format!("'{v}'")).join(",")
             );
-            tx.execute(sql.as_str()).await?;
+            tx.execute(AssertSqlSafe(sql)).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -240,11 +244,11 @@ impl Drop for TestPg {
                     let mut conn = PgConnection::connect(&database_url).await
                     .unwrap_or_else(|_| panic!("Error while connecting to {database_url}"));
                     // terminate existing connections
-                    sqlx::query(&format!(r#"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = '{dbname}'"#))
+                    sqlx::query(AssertSqlSafe(format!(r#"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = '{dbname}'"#)))
                     .execute( &mut conn)
                     .await
                     .expect("Terminate all other connections");
-                    conn.execute(format!(r#"DROP DATABASE "{dbname}""#).as_str())
+                    conn.execute(AssertSqlSafe(format!(r#"DROP DATABASE "{dbname}""#)))
                         .await
                         .expect("Error while querying the drop database");
                 });
@@ -296,7 +300,7 @@ async fn run_seeds(conn: &mut PgConnection, seeds_dir: &Path) -> Result<()> {
     // execute each seed file
     for (_timestamp, path) in seed_files {
         let sql = fs::read_to_string(&path)?;
-        conn.execute(sql.as_str()).await?;
+        conn.execute(AssertSqlSafe(sql)).await?;
     }
 
     Ok(())
