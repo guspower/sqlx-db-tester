@@ -235,26 +235,41 @@ impl TestPg {
 
 impl Drop for TestPg {
     fn drop(&mut self) {
-        let server_url = &self.server_url;
+        let server_url = self.server_url.clone();
         let database_url = format!("{server_url}/postgres");
         let dbname = self.dbname.clone();
-        thread::spawn(move || {
+        if thread::spawn(move || {
             let rt = Runtime::new().unwrap();
             rt.block_on(async move {
-                    let mut conn = PgConnection::connect(&database_url).await
-                    .unwrap_or_else(|_| panic!("Error while connecting to {database_url}"));
-                    // terminate existing connections
-                    sqlx::query(AssertSqlSafe(format!(r#"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = '{dbname}'"#)))
-                    .execute( &mut conn)
-                    .await
-                    .expect("Terminate all other connections");
-                    conn.execute(AssertSqlSafe(format!(r#"DROP DATABASE "{dbname}""#)))
+                for _ in 0..5 {
+                    let conn_result = PgConnection::connect(&database_url).await;
+                    let mut conn = match conn_result {
+                        Ok(conn) => conn,
+                        Err(_) => {
+                            thread::sleep(std::time::Duration::from_millis(200));
+                            continue;
+                        }
+                    };
+                    match conn
+                        .execute(AssertSqlSafe(format!(
+                            r#"DROP DATABASE "{dbname}" WITH (FORCE)"#
+                        )))
                         .await
-                        .expect("Error while querying the drop database");
-                });
-            })
-            .join()
-            .expect("failed to drop database");
+                    {
+                        Ok(_) => return,
+                        Err(_) => {
+                            thread::sleep(std::time::Duration::from_millis(200));
+                        }
+                    }
+                }
+                eprintln!("failed to drop test database {dbname}");
+            });
+        })
+        .join()
+        .is_err()
+        {
+            eprintln!("failed to drop test database (drop thread panicked)");
+        }
     }
 }
 
